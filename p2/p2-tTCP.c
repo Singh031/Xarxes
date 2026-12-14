@@ -11,36 +11,34 @@
 /*                                                                        */
 /**************************************************************************/
 
-/* Inclusió de llibreries, p.e. #include <stdio.h> o #include "meu.h"     */
+/* Inclusió de llibreries, p.e. #include <sys/types.h> o #include "meu.h" */
 /*  (si les funcions externes es cridessin entre elles, faria falta fer   */
 /*   un #include del propi fitxer capçalera)                              */
 
-/* #include <stdio.h>                                                     */
-/* #include "meu.h"                                                       */
+#include <string.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include <errno.h>
 
-/* Definició de constants, p.e., XYZ                                      */
+/* Definició de constants, p.e.,                                          */
 
 /* #define XYZ       1500                                                 */
 
-/* Declaració de funcions INTERNES, és a dir, funcions que es fan servir  */
-/* només en aquest fitxer, p.e., int FuncioInterna(arg1, arg2...);        */
-/* Les seves definicions es troben al final del fitxer però les seves     */
-/* declaracions es troben a l'inici del fitxer (i així les funcions       */
-/* són conegudes des de l'inici fins al final del fitxer).                */
+/* Declaració de funcions INTERNES que es fan servir en aquest fitxer     */
+/* (les  definicions d'aquestes funcions es troben més avall) per així    */
+/* fer-les conegudes des d'aquí fins al final d'aquest fitxer, p.e.,      */
 
 /* int FuncioInterna(arg1, arg2...);                                      */
 
-/* Definició de funcions EXTERNES, és a dir, funcions que es criden des   */
-/* d'altres fitxers, p.e., int TCP_FuncioExterna(arg1, arg2...) { }       */
+/* Definició de funcions EXTERNES, és a dir, d'aquelles que es cridaran   */
+/* des d'altres fitxers, p.e., int TCP_FuncioExterna(arg1, arg2...) { }   */
 /* En termes de capes de l'aplicació, aquest conjunt de funcions externes */
 /* són la "nova" interfície de la capa de transport TCP (la "nova"        */
 /* interfície de sockets TCP).                                            */
-
-/* Descripció de la funció, dels arguments, valors de retorn, etc.        */
-/* int TCP_FuncioExterna(arg1, arg2...)
-{
-	
-} */
 
 /* Crea un socket TCP “client” a l’@IP “IPloc” i #port TCP “portTCPloc”   */
 /* (si “IPloc” és “0.0.0.0” i/o “portTCPloc” és 0 es fa/farà una          */
@@ -54,7 +52,29 @@
 /* -1 si hi ha error.                                                     */
 int TCP_CreaSockClient(const char *IPloc, int portTCPloc)
 {
-	
+	int scon;
+    int i;
+
+    if((scon = socket(AF_INET, SOCK_STREAM, 0)) == -1){
+        return -1;
+    }
+
+    struct sockaddr_in adrloc;
+    socklen_t long_adrloc = sizeof(adrloc);
+
+    adrloc.sin_family = AF_INET;
+    adrloc.sin_port = htons(portTCPloc);
+    adrloc.sin_addr.s_addr = inet_addr(IPloc);
+
+    for(i = 0; i < 8; i++){
+        adrloc.sin_zero[i] = '\0';
+    }
+
+    if((bind(scon, (struct sockaddr*)&adrloc, long_adrloc)) == -1){
+        return -1;
+    }
+
+    return scon;
 }
 
 /* Crea un socket TCP “servidor” (o en estat d’escolta – listen –) a      */
@@ -69,8 +89,37 @@ int TCP_CreaSockClient(const char *IPloc, int portTCPloc)
 /*  l'identificador del socket creat si tot va bé;                        */
 /* -1 si hi ha error.                                                     */
 int TCP_CreaSockServidor(const char *IPloc, int portTCPloc)
-{
-	
+{   
+    // CrearSocket
+    int sesc;
+    int i;
+
+    if((sesc = socket(AF_INET, SOCK_STREAM,0))== -1){
+        return -1;
+    }
+    
+    // Fer Bind
+    struct sockaddr_in adrloc;
+    socklen_t long_adrloc = sizeof(adrloc);
+
+    adrloc.sin_family = AF_INET;
+    adrloc.sin_port = htons(portTCPloc);
+    adrloc.sin_addr.s_addr = inet_addr(IPloc);
+
+    for(i = 0; i < 8; i++){
+        adrloc.sin_zero[i] = '\0';
+    }
+
+    if((bind(sesc, (struct sockaddr*)&adrloc, long_adrloc)) == -1){
+        return -1;
+    }
+
+    // Preparar per escoltar
+    if((listen(sesc, 3)) == -1){
+        return -1;
+    }
+
+    return sesc;
 }
 
 /* El socket TCP “client” d’identificador “Sck” es connecta al socket     */
@@ -88,7 +137,23 @@ int TCP_CreaSockServidor(const char *IPloc, int portTCPloc)
 /* -1 si hi ha error.                                                     */
 int TCP_DemanaConnexio(int Sck, const char *IPrem, int portTCPrem)
 {
-	
+	struct sockaddr_in adrrem;
+    socklen_t long_adrrem = sizeof(adrrem);
+    int i;
+
+    adrrem.sin_family = AF_INET;
+    adrrem.sin_port = htons(portTCPrem);
+    adrrem.sin_addr.s_addr = inet_addr(IPrem);
+
+    for(i = 0; i < 8; i++){
+        adrrem.sin_zero[i] = '\0';
+    }
+
+    if(connect(Sck, (struct sockaddr*)&adrrem, long_adrrem) == -1){
+        return -1;
+    }
+
+    return 0;
 }
 
 /* El socket TCP “servidor” d’identificador “Sck” accepta fer una         */
@@ -109,7 +174,19 @@ int TCP_DemanaConnexio(int Sck, const char *IPrem, int portTCPrem)
 /* -1 si hi ha error.                                                     */
 int TCP_AcceptaConnexio(int Sck, char *IPrem, int *portTCPrem)
 {
-	
+    int scon;
+
+    struct sockaddr_in adrrem;
+    socklen_t long_adrrem = sizeof(adrrem);
+
+    if((scon = accept(Sck,(struct sockaddr*)&adrrem, &long_adrrem)) == -1){
+        return -1;
+    }
+
+    *portTCPrem = ntohs(adrrem.sin_port);
+    strcpy(IPrem, inet_ntoa(adrrem.sin_addr));
+
+    return scon;
 }
 
 /* Envia a través del socket TCP “connectat” d’identificador “Sck” la     */
@@ -124,7 +201,13 @@ int TCP_AcceptaConnexio(int Sck, char *IPrem, int *portTCPrem)
 /* -1 si hi ha error.                                                     */
 int TCP_Envia(int Sck, const char *SeqBytes, int LongSeqBytes)
 {
-	
+    int bytes_escrits;
+
+	if((bytes_escrits = write(Sck, SeqBytes, LongSeqBytes)) == -1){
+        return -1;
+    }
+
+    return bytes_escrits;
 }
 
 /* Rep a través del socket TCP “connectat” d’identificador “Sck” una      */
@@ -141,7 +224,17 @@ int TCP_Envia(int Sck, const char *SeqBytes, int LongSeqBytes)
 /* -1 si hi ha error.                                                     */
 int TCP_Rep(int Sck, char *SeqBytes, int LongSeqBytes)
 {
-	
+	int bytes_llegits;
+
+    if((bytes_llegits = read(Sck, SeqBytes, LongSeqBytes)) == -1){
+        return -1;
+    }
+
+    if(bytes_llegits == 0){
+        return 0;
+    }
+
+    return bytes_llegits;
 }
 
 /* S’allibera (s’esborra) el socket TCP d’identificador “Sck”; si “Sck”   */
@@ -151,8 +244,12 @@ int TCP_Rep(int Sck, char *SeqBytes, int LongSeqBytes)
 /*  0 si tot va bé;                                                       */
 /* -1 si hi ha error.                                                     */
 int TCP_TancaSock(int Sck)
-{
-	
+{    
+    if(close(Sck) == -1){
+        return -1;
+    }
+
+    return 0;
 }
 
 /* Donat el socket TCP d’identificador “Sck”, troba l’adreça d’aquest     */
@@ -167,7 +264,17 @@ int TCP_TancaSock(int Sck)
 /* -1 si hi ha error.                                                     */
 int TCP_TrobaAdrSockLoc(int Sck, char *IPloc, int *portTCPloc)
 {
-	
+    struct sockaddr_in adrloc;
+    socklen_t long_adrloc = sizeof(adrloc);
+
+	if(getsockname(Sck, (struct sockaddr*)&adrloc, &long_adrloc) == -1){
+        return -1;
+    }
+
+    *portTCPloc = ntohs(adrloc.sin_port);
+    strcpy(IPloc, inet_ntoa(adrloc.sin_addr));
+
+    return 0;
 }
 
 /* Donat el socket TCP “connectat” d’identificador “Sck”, troba l’adreça  */
@@ -182,7 +289,17 @@ int TCP_TrobaAdrSockLoc(int Sck, char *IPloc, int *portTCPloc)
 /* -1 si hi ha error.                                                     */
 int TCP_TrobaAdrSockRem(int Sck, char *IPrem, int *portTCPrem)
 {
-	
+    struct sockaddr_in adrrem;
+    socklen_t long_adrrem = sizeof(adrrem);
+
+    if(getpeername(Sck, (struct sockaddr*)&adrrem, &long_adrrem) == -1){
+        return -1;
+    }
+
+    *portTCPrem = ntohs(adrrem.sin_port);
+    strcpy(IPrem, inet_ntoa(adrrem.sin_addr));
+
+    return 0;
 }
 
 /* Obté un missatge de text de l'S.O. que descriu l'error produït en      */
@@ -198,11 +315,17 @@ char* T_ObteTextRes(int *CodiRes)
  return strerror(errno);
 } 
 
-/* Definició de funcions INTERNES, és a dir, funcions que es fan servir   */
-/* només en aquest fitxer, p.e., int FuncioInterna(arg1, arg2...) { }     */
-/* Les seves definicions es troben al final del fitxer però les seves     */
-/* declaracions es troben a l'inici del fitxer (i així les funcions       */
-/* són conegudes des de l'inici fins al final del fitxer).                */
+/* Si ho creieu convenient, feu altres funcions EXTERNES                  */
+
+/* Descripció de la funció, dels arguments, valors de retorn, etc.        */
+/* int TCP_FuncioExterna(arg1, arg2...)
+{
+	
+} */
+
+/* Definició de funcions INTERNES, és a dir, d'aquelles que es faran      */
+/* servir només en aquest mateix fitxer. Les seves declaracions es troben */
+/* a l'inici d'aquest fitxer.                                             */
 
 /* Descripció de la funció, dels arguments, valors de retorn, etc.        */
 /* int FuncioInterna(arg1, arg2...)
