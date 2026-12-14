@@ -18,10 +18,20 @@
 /* #include "meu.h"                                                       */
 
 #include "p2-tTCP.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 
 /* Definició de constants, p.e., XYZ                                      */
 
 /* #define XYZ       1500                                                 */
+
+#define MAX_TEXTRES 200 /* longitud màxima de TextRes (incloent '\0')     */
+#define MAX_INFO1 9999 /* longitud màxima del camp info1 d'un missatge    */
+#define LON_CAP 7     /* longitud de la capçalera PUEB: tipus(3)+long1(4) */
 
 /* Declaració de funcions INTERNES, és a dir, funcions que es fan servir  */
 /* només en aquest fitxer, p.e., int FuncioInterna(arg1, arg2...);        */
@@ -33,6 +43,8 @@
 
 int ConstiEnvMis(int SckCon, const char *tipus, const char *info1, int long1);
 int RepiDesconstMis(int SckCon, char *tipus, char *info1, int *long1);
+int RepiExactes(int SckCon, char *bytes, int n);
+void TextErrorSock(char *TextRes, const char *crida);
 
 /* Definició de funcions EXTERNES, és a dir, funcions que es criden des   */
 /* d'altres fitxers, p.e., int UEBs_FuncioExterna(arg1, arg2...) { }      */
@@ -58,7 +70,15 @@ int RepiDesconstMis(int SckCon, char *tipus, char *info1, int *long1);
 /* -1 si hi ha un error en la interfície de sockets.                      */
 int UEBs_IniciaServ(int *SckEsc, int portTCPser, char *TextRes)
 {
-	
+	int sck;
+    sck = TCP_CreaSockServidor("0.0.0.0", portTCPser);
+    if (sck == -1) {
+        TextErrorSock(TextRes, "TCP_CreaSockServidor");
+        return -1;
+    }
+    *SckEsc = sck;
+    snprintf(TextRes, MAX_TEXTRES, "Servidor UEB iniciat al port TCP %d", portTCPser);
+    return 0;
 }
 
 /* Accepta una connexió d'un C UEB que arriba a través del socket TCP     */
@@ -73,7 +93,15 @@ int UEBs_IniciaServ(int *SckEsc, int portTCPser, char *TextRes)
 /* -1 si hi ha un error a la interfície de sockets.                       */
 int UEBs_AcceptaConnexio(int SckEsc, char *TextRes)
 {
-	
+	char iprem[16];
+    int portrem, scon;
+    scon = TCP_AcceptaConnexio(SckEsc, iprem, &portrem);
+    if (scon == -1) {
+        TextErrorSock(TextRes, "TCP_AcceptaConnexio");
+        return -1;
+    }
+    snprintf(TextRes, MAX_TEXTRES, "Connexio acceptada del client %s:%d", iprem, portrem);
+    return scon;
 }
 
 /* Serveix una petició UEB d'un C a través de la connexió TCP             */
@@ -98,7 +126,79 @@ int UEBs_AcceptaConnexio(int SckEsc, char *TextRes)
 /*  comença per /, fitxer no es pot llegir, fitxer massa gran, etc.).     */
 int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *TextRes)
 {
-	
+	char tipus[4];
+    char info1[MAX_INFO1 + 1];
+    char fitxer[MAX_INFO1 + 1];
+    const char *msgErr = "1 fitxer no trobat";
+    int long1, res, fd, n, e;
+    TipusPeticio[0] = '\0';
+    NomFitx[0] = '\0';
+    res = RepiDesconstMis(SckCon, tipus, info1, &long1);
+    if (res == -1) {
+        TextErrorSock(TextRes, "TCP_Rep");
+        return -1;
+    }
+    if (res == -2) {
+        snprintf(TextRes, MAX_TEXTRES, "Missatge PUEB incorrecte (tipus o longitud)");
+        return -2;
+    }
+    if (res == -3) {
+        snprintf(TextRes, MAX_TEXTRES, "El client ha tancat la connexio");
+        return -3;
+    }
+    strcpy(TipusPeticio, tipus);
+    if (strcmp(tipus, "OBT") != 0) {
+        snprintf(TextRes, MAX_TEXTRES, "Tipus de peticio %s incorrecte (s'esperava OBT)", tipus);
+        return -2;
+    }
+    memcpy(NomFitx, info1, long1);
+    NomFitx[long1] = '\0';
+    if (long1 == 0 || NomFitx[0] != '/') {
+        snprintf(TextRes, MAX_TEXTRES, "El nom del fitxer ha de comencar per /");
+        return -4;
+    }
+    if (NomFitx[1] == '/' || strstr(NomFitx, "..") != NULL) {
+        snprintf(TextRes, MAX_TEXTRES, "Nom de fitxer no permes (conte .. o comenca per //): %s", NomFitx);
+        return -4;
+    }
+    fd = open(NomFitx + 1, O_RDONLY);
+    if (fd == -1) {
+        e = errno;
+        if (e == ENOENT || e == ENOTDIR) {
+            res = ConstiEnvMis(SckCon, "ERR", msgErr, (int)strlen(msgErr));
+            if (res == -1) {
+                TextErrorSock(TextRes, "TCP_Envia");
+                return -1;
+            }
+            snprintf(TextRes, MAX_TEXTRES, "Fitxer %s no trobat", NomFitx);
+            return 1;
+        }
+        snprintf(TextRes, MAX_TEXTRES, "No es pot obrir %s: %s", NomFitx, strerror(e));
+        return -4;
+    }
+    n = read(fd, fitxer, MAX_INFO1 + 1);
+    e = errno;
+    close(fd);
+    if (n == -1) {
+        snprintf(TextRes, MAX_TEXTRES, "No es pot llegir %s: %s", NomFitx, strerror(e));
+        return -4;
+    }
+    if (n > MAX_INFO1) {
+        snprintf(TextRes, MAX_TEXTRES, "Fitxer %s massa gran (maxim %d bytes)", NomFitx, MAX_INFO1);
+        return -4;
+    }
+    res = ConstiEnvMis(SckCon, "COR", fitxer, n);
+    if (res == -1) {
+        TextErrorSock(TextRes, "TCP_Envia");
+        return -1;
+    }
+    if (res == -2) {
+        snprintf(TextRes, MAX_TEXTRES, "Error construint el missatge COR");
+        return -2;
+    }
+
+    snprintf(TextRes, MAX_TEXTRES, "Fitxer %s servit (%d bytes)", NomFitx, n);
+    return 0;
 }
 
 /* Tanca la connexió TCP d'identificador "SckCon".                        */
@@ -112,7 +212,12 @@ int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *Tex
 /*  -1 si hi ha un error a la interfície de sockets.                      */
 int UEBs_TancaConnexio(int SckCon, char *TextRes)
 {
-	
+	if (TCP_TancaSock(SckCon) == -1) {
+        TextErrorSock(TextRes, "TCP_TancaSock");
+        return -1;
+    }
+    snprintf(TextRes, MAX_TEXTRES, "Connexio tancada");
+    return 0;
 }
 
 /* Donat el socket TCP “connectat” d’identificador “SckCon”, troba        */
@@ -132,6 +237,16 @@ int UEBs_TancaConnexio(int SckCon, char *TextRes)
 /*  -1 si hi ha un error a la interfície de sockets.                      */
 int UEBs_TrobaAdrSckConnexio(int SckCon, char *IPloc, int *portTCPloc, char *IPrem, int *portTCPrem, char *TextRes)
 {
+    if (TCP_TrobaAdrSockLoc(SckCon, IPloc, portTCPloc) == -1) {
+        TextErrorSock(TextRes, "TCP_TrobaAdrSockLoc");
+        return -1;
+    }
+    if (TCP_TrobaAdrSockRem(SckCon, IPrem, portTCPrem) == -1) {
+        TextErrorSock(TextRes, "TCP_TrobaAdrSockRem");
+        return -1;
+    }
+    snprintf(TextRes, MAX_TEXTRES, "Adreces dels sockets trobades");
+    return 0;
 }
 
 /* Definició de funcions INTERNES, és a dir, funcions que es fan servir   */
@@ -162,7 +277,25 @@ int UEBs_TrobaAdrSckConnexio(int SckCon, char *IPloc, int *portTCPloc, char *IPr
 /* -2 si protocol és incorrecte (longitud camps, tipus de peticio).       */
 int ConstiEnvMis(int SckCon, const char *tipus, const char *info1, int long1)
 {
-	
+	char mis[LON_CAP + MAX_INFO1];
+    char lon[5];
+    int total, enviats, n;
+    if (strcmp(tipus, "OBT") != 0 && strcmp(tipus, "COR") != 0 && strcmp(tipus, "ERR") != 0)
+        return -2;
+    if (long1 < 0 || long1 > MAX_INFO1)
+        return -2;
+    memcpy(mis, tipus, 3);
+    snprintf(lon, sizeof(lon), "%.4d", long1);
+    memcpy(mis + 3, lon, 4);
+    memcpy(mis + LON_CAP, info1, long1);
+    total = LON_CAP + long1;
+    enviats = 0;
+    while (enviats < total) {
+        n = TCP_Envia(SckCon, mis + enviats, total - enviats);
+        if (n == -1) return -1;
+        enviats += n;
+    }
+    return 0;
 }
 
 /* Rep a través del socket TCP “connectat” d’identificador “SckCon” un    */
@@ -182,5 +315,50 @@ int ConstiEnvMis(int SckCon, const char *tipus, const char *info1, int long1)
 /* -3 si l'altra part tanca la connexió.                                  */
 int RepiDesconstMis(int SckCon, char *tipus, char *info1, int *long1)
 {
-	
+	char lon[5];
+    int res, i;
+    res = RepiExactes(SckCon, tipus, 3);
+    if (res != 0) return res;
+    tipus[3] = '\0';
+    if (strcmp(tipus, "OBT") != 0 && strcmp(tipus, "COR") != 0 && strcmp(tipus, "ERR") != 0)
+        return -2;
+    res = RepiExactes(SckCon, lon, 4);
+    if (res != 0) return res;
+    for (i = 0; i < 4; i++)
+        if (lon[i] < '0' || lon[i] > '9') return -2;
+    lon[4] = '\0';
+    *long1 = atoi(lon);
+    res = RepiExactes(SckCon, info1, *long1);
+    if (res != 0) return res;
+    return 0;
+}
+
+/* Rep exactament "n" bytes pel socket TCP connectat "SckCon" i els escriu */
+/* a "bytes". Repeteix TCP_Rep fins tenir-los tots, perquè TCP és orientat */
+/* a flux: un TCP_Rep pot retornar menys bytes dels demanats.              */
+/*                                                                        */
+/* Retorna:                                                               */
+/*   0 si ha rebut els n bytes;                                           */
+/*  -1 si hi ha un error a la interfície de sockets;                      */
+/*  -3 si l'altra part tanca la connexió.                                 */
+int RepiExactes(int SckCon, char *bytes, int n)
+{
+    int rebuts = 0, r;
+    while (rebuts < n) {
+        r = TCP_Rep(SckCon, bytes + rebuts, n - rebuts);
+        if (r == -1) return -1;
+        if (r == 0) return -3;
+        rebuts += r;
+    }
+    return 0;
+}
+
+/* Escriu a "TextRes" un text "crida(): text de l'S.O. (errno = codi)" que */
+/* descriu l'error de la darrera crida de sockets.                         */
+void TextErrorSock(char *TextRes, const char *crida)
+{
+    int codi;
+    char *text;
+    text = T_ObteTextRes(&codi);
+    snprintf(TextRes, MAX_TEXTRES, "%s(): %s (errno = %d)", crida, text, codi);
 }
