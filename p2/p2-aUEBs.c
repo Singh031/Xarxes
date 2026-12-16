@@ -196,7 +196,6 @@ int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *Tex
         snprintf(TextRes, MAX_TEXTRES, "Error construint el missatge COR");
         return -2;
     }
-
     snprintf(TextRes, MAX_TEXTRES, "Fitxer %s servit (%d bytes)", NomFitx, n);
     return 0;
 }
