@@ -18,9 +18,20 @@
 /* #include <stdio.h>                                                     */
 /* #include "meu.h"                                                       */
 
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+
 /* Definició de constants, p.e., XYZ                                      */
 
 /* #define XYZ       1500                                                 */
+
+#define MAX_TEXTRES 200 /* longitud màxima de TextRes (incloent '\0')     */
+#define MAX_IP 16 /* longitud màxima d'una @IP en text (amb '\0')         */
 
 /* Declaració de funcions INTERNES, és a dir, funcions que es fan servir  */
 /* només en aquest fitxer, p.e., int FuncioInterna(arg1, arg2...);        */
@@ -56,7 +67,21 @@
 /* -1 si hi ha un error.                                                  */
 int DNSc_ResolDNSaIP(const char *NomDNS, char *IP, char *TextRes)
 {
-
+    struct hostent *host;
+    struct in_addr adr;
+    host = gethostbyname(NomDNS);
+    if (host == NULL) {
+        snprintf(TextRes, MAX_TEXTRES, "gethostbyname(%.100s): %s", NomDNS, hstrerror(h_errno));
+        return -1;
+    }
+    if (host->h_addrtype != AF_INET || host->h_length != 4 || host->h_addr_list[0] == NULL) {
+        snprintf(TextRes, MAX_TEXTRES, "%.100s no te cap @IP version 4", NomDNS);
+        return -1;
+    }
+    memcpy(&adr, host->h_addr_list[0], sizeof(adr));
+    snprintf(IP, MAX_IP, "%s", inet_ntoa(adr));
+    snprintf(TextRes, MAX_TEXTRES, "El nom %.100s correspon a l'@IP %s", NomDNS, IP);
+    return 0;
 }
 
 /* Definició de funcions INTERNES, és a dir, funcions que es fan servir   */
