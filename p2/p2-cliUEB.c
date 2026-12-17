@@ -28,6 +28,7 @@
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 
 /* Definició de constants, p.e., XYZ                                      */
 
@@ -56,6 +57,7 @@ int LlegeixLinia(const char *pregunta, char *linia, int mida);
 void AbocaASCII(const char *fitx, int n);
 int DesaFitxer(const char *nom_fitx, const char *fitx, int n, char *TextRes);
 void CreaCarpetes(const char *cami);
+double MsDesde(const struct timeval *t0);
 
 int main(int argc,char *argv[])
 {
@@ -70,16 +72,17 @@ int main(int argc,char *argv[])
     int port, portCon = 0, portloc, portrem;
     int SckCon = -1;
     int res, n;
+    struct timeval t0;
     signal(SIGPIPE, SIG_IGN);
-    
+
  /* Expressions, estructures de control, crides a funcions, etc.          */
 
     while (1) {
         res = LlegeixLinia("Vols fer una peticio UEB? (obtenir / sortir): ", linia, sizeof(linia));
         if (res == -1) break;
-        if (res == -2) { 
-            printf("La linia es massa llarga\n"); 
-            continue; 
+        if (res == -2) {
+            printf("La linia es massa llarga\n");
+            continue;
         }
         if (sscanf(linia, "%19s", ordre) != 1) continue;
         if (strcmp(ordre, "sortir") == 0 || strcmp(ordre, "s") == 0) break;
@@ -89,11 +92,12 @@ int main(int argc,char *argv[])
         }
         res = LlegeixLinia("Doc id (pueb://nom_o_IP[:port]/fitxer): ", linia, sizeof(linia));
         if (res == -1) break;
-        if (res == -2) { 
-            printf("El doc id es massa llarg\n"); 
-            continue; 
+        if (res == -2) {
+            printf("El doc id es massa llarg\n");
+            continue;
         }
         if (sscanf(linia, "%s", uri) != 1) continue;
+        gettimeofday(&t0, NULL);
         if (desferURI(uri, esq, nom_host, &port, nom_fitx) == -1) {
             printf("Doc id incorrecte: ha de tenir la forma pueb://nom_o_IP[:port]/fitxer\n");
             continue;
@@ -135,13 +139,16 @@ int main(int argc,char *argv[])
         if (res == 0) {
             printf("  %s\n", TextRes);
             AbocaASCII(fitx, n);
+            printf("  Temps de resposta: %.3f ms\n", MsDesde(&t0));
+
             if (DesaFitxer(nom_fitx, fitx, n, TextRes) == 0)
                 printf("  %s\n", TextRes);
             else
                 printf("  Error: %s\n", TextRes);
         }
         else if (res == 1) {
-            printf("  El fitxer no existeix al servidor (%s)\n", TextRes);
+            printf("  El servidor no ha pogut servir la peticio (%s)\n", TextRes);
+            printf("  Temps de resposta: %.3f ms\n", MsDesde(&t0));
         }
         else {
             printf("  Error: %s\n", TextRes);
@@ -219,9 +226,9 @@ int desferURI(const char *uri, char *esq, char *nom_host, int *port, char *nom_f
         nparts = 4;
     }
     if (len_host < 1 || len_host >= MAX_HOST) return -1;
-    memcpy(esq, uri, (size_t)len_esq);       
+    memcpy(esq, uri, (size_t)len_esq);
     esq[len_esq] = '\0';
-    memcpy(nom_host, host, (size_t)len_host); 
+    memcpy(nom_host, host, (size_t)len_host);
     nom_host[len_host] = '\0';
     strcpy(nom_fitx, cami);
     *port = port_llegit;
@@ -317,4 +324,12 @@ void CreaCarpetes(const char *cami)
             tmp[i] = '/';
         }
     }
+}
+
+/* Retorna els milisegons que han passat des de l'instant "t0" (MS4).        */
+double MsDesde(const struct timeval *t0)
+{
+    struct timeval ara;
+    gettimeofday(&ara, NULL);
+    return (ara.tv_sec - t0->tv_sec) * 1000.0 + (ara.tv_usec - t0->tv_usec) / 1000.0;
 }

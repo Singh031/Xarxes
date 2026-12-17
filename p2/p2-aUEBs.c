@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <sys/time.h>
 
 /* Definició de constants, p.e., XYZ                                      */
 
@@ -45,6 +46,7 @@ int ConstiEnvMis(int SckCon, const char *tipus, const char *info1, int long1);
 int RepiDesconstMis(int SckCon, char *tipus, char *info1, int *long1);
 int RepiExactes(int SckCon, char *bytes, int n);
 void TextErrorSock(char *TextRes, const char *crida);
+int EnviaERR(int SckCon, const char *info);
 
 /* Definició de funcions EXTERNES, és a dir, funcions que es criden des   */
 /* d'altres fitxers, p.e., int UEBs_FuncioExterna(arg1, arg2...) { }      */
@@ -131,6 +133,8 @@ int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *Tex
     char fitxer[MAX_INFO1 + 1];
     const char *msgErr = "1 fitxer no trobat";
     int long1, res, fd, n, e;
+    struct timeval t0, t1;
+    double temps;
     TipusPeticio[0] = '\0';
     NomFitx[0] = '\0';
     res = RepiDesconstMis(SckCon, tipus, info1, &long1);
@@ -154,18 +158,26 @@ int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *Tex
     memcpy(NomFitx, info1, long1);
     NomFitx[long1] = '\0';
     if (long1 == 0 || NomFitx[0] != '/') {
-        snprintf(TextRes, MAX_TEXTRES, "El nom del fitxer ha de comencar per /");
-        return -4;
+        if (EnviaERR(SckCon, "2 el nom del fitxer ha de comencar per /") == -1) {
+            TextErrorSock(TextRes, "TCP_Envia");
+            return -1;
+        }
+        snprintf(TextRes, MAX_TEXTRES, "Peticio erronia: el nom del fitxer no comenca per /");
+        return 1;
     }
     if (NomFitx[1] == '/' || strstr(NomFitx, "..") != NULL) {
-        snprintf(TextRes, MAX_TEXTRES, "Nom de fitxer no permes (conte .. o comenca per //): %s", NomFitx);
-        return -4;
+        if (EnviaERR(SckCon, msgErr) == -1) {
+            TextErrorSock(TextRes, "TCP_Envia");
+            return -1;
+        }
+        snprintf(TextRes, MAX_TEXTRES, "Nom de fitxer no permes (conte .. o comenca per //): %.100s", NomFitx);
+        return 1;
     }
     fd = open(NomFitx + 1, O_RDONLY);
     if (fd == -1) {
         e = errno;
         if (e == ENOENT || e == ENOTDIR) {
-            res = ConstiEnvMis(SckCon, "ERR", msgErr, (int)strlen(msgErr));
+            res = EnviaERR(SckCon, msgErr);
             if (res == -1) {
                 TextErrorSock(TextRes, "TCP_Envia");
                 return -1;
@@ -184,10 +196,16 @@ int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *Tex
         return -4;
     }
     if (n > MAX_INFO1) {
-        snprintf(TextRes, MAX_TEXTRES, "Fitxer %s massa gran (maxim %d bytes)", NomFitx, MAX_INFO1);
-        return -4;
+        if (EnviaERR(SckCon, "3 fitxer massa gran") == -1) {
+            TextErrorSock(TextRes, "TCP_Envia");
+            return -1;
+        }
+        snprintf(TextRes, MAX_TEXTRES, "Fitxer %.100s massa gran (maxim %d bytes)", NomFitx, MAX_INFO1);
+        return 1;
     }
+    gettimeofday(&t0, NULL);
     res = ConstiEnvMis(SckCon, "COR", fitxer, n);
+    gettimeofday(&t1, NULL);
     if (res == -1) {
         TextErrorSock(TextRes, "TCP_Envia");
         return -1;
@@ -196,7 +214,13 @@ int UEBs_ServeixPeticio(int SckCon, char *TipusPeticio, char *NomFitx, char *Tex
         snprintf(TextRes, MAX_TEXTRES, "Error construint el missatge COR");
         return -2;
     }
-    snprintf(TextRes, MAX_TEXTRES, "Fitxer %s servit (%d bytes)", NomFitx, n);
+    temps = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_usec - t0.tv_usec) / 1000.0;
+    if (temps > 0.0)
+        snprintf(TextRes, MAX_TEXTRES, "Fitxer %.80s servit (%d bytes) en %.3f ms, vef %.2f Mbit/s",
+                 NomFitx, n, temps, (n * 8.0) / (temps * 1000.0));
+    else
+        snprintf(TextRes, MAX_TEXTRES, "Fitxer %.80s servit (%d bytes) en menys d'1 microsegon", NomFitx, n);
+
     return 0;
 }
 
@@ -360,4 +384,11 @@ void TextErrorSock(char *TextRes, const char *crida)
     char *text;
     text = T_ObteTextRes(&codi);
     snprintf(TextRes, MAX_TEXTRES, "%s(): %s (errno = %d)", crida, text, codi);
+}
+
+/* MS3: envia un missatge PUEB ERR amb "info" a info1 (p.e., "1 fitxer no       */
+/* trobat": un codi, un espai i un text). Retorna el mateix que ConstiEnvMis.   */
+int EnviaERR(int SckCon, const char *info)
+{
+    return ConstiEnvMis(SckCon, "ERR", info, (int)strlen(info));
 }
